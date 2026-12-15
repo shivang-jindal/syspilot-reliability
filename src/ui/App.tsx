@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import {
   approvalsNeeded,
@@ -108,7 +108,8 @@ function triggerDownload(payload: DownloadPayload): boolean {
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
-  URL.revokeObjectURL(url)
+  // Let the download start before the blob URL is released.
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
   return true
 }
 
@@ -120,6 +121,8 @@ function Shell() {
   const [tab, setTab] = useState<Tab>('overview')
   const [actorId, setActorId] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [bootError, setBootError] = useState<string | null>(null)
+  const [bootAttempt, setBootAttempt] = useState(0)
 
   const workspace = data.workspaces[0] ?? null
   const actors = workspace ? data.actors.filter((actor) => actor.workspaceId === workspace.id) : []
@@ -127,8 +130,14 @@ function Shell() {
   const pending = service.pendingApprovals().length
 
   useEffect(() => {
-    if (!workspace) service.ensureWorkspace()
-  }, [workspace, service])
+    if (workspace) return
+    try {
+      service.ensureWorkspace()
+      setBootError(null)
+    } catch (error) {
+      setBootError(service.describeError(error))
+    }
+  }, [workspace, service, bootAttempt])
 
   const notify: Notify = (kind, text) => setNotice({ kind, text })
 
@@ -137,7 +146,24 @@ function Shell() {
       <div className="boot">
         <div className="boot-card">
           <h1>SysPilot Reliability</h1>
-          <p>Preparing the local workspace...</p>
+          {bootError ? (
+            <>
+              <p>The local workspace could not be prepared.</p>
+              <p className="boot-error">{bootError}</p>
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  setBootError(null)
+                  setBootAttempt((attempt) => attempt + 1)
+                }}
+              >
+                Retry
+              </button>
+            </>
+          ) : (
+            <p>Preparing the local workspace...</p>
+          )}
         </div>
       </div>
     )
@@ -185,6 +211,7 @@ function Shell() {
               key={entry.id}
               type="button"
               className={`nav-item ${tab === entry.id ? 'active' : ''}`}
+              aria-current={tab === entry.id ? 'page' : undefined}
               onClick={() => setTab(entry.id)}
             >
               <span className="nav-icon" aria-hidden="true">
@@ -201,7 +228,7 @@ function Shell() {
 
         <main className="main">
           {notice ? (
-            <div className={`notice notice-${notice.kind}`} role="status">
+            <div className={`notice notice-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>
               <span>{notice.text}</span>
               <button type="button" className="notice-close" onClick={() => setNotice(null)} aria-label="Dismiss notice">
                 ×
@@ -1085,6 +1112,7 @@ function SettingsTab({ service, actor, notify }: { service: ReliabilityService; 
   const [newActorRole, setNewActorRole] = useState<Role>('reviewer')
   const [importText, setImportText] = useState('')
   const [restorePlan, setRestorePlan] = useState<ReturnType<ReliabilityService['restoreFromJson']> | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setWorkspaceName(workspace?.name ?? '')
@@ -1134,9 +1162,9 @@ function SettingsTab({ service, actor, notify }: { service: ReliabilityService; 
 
   async function readBackupFile(file: File | undefined) {
     if (!file || !actor) return
-    const text = await file.text()
-    setImportText(text)
     try {
+      const text = await file.text()
+      setImportText(text)
       setRestorePlan(service.restoreFromJson(text, actor.id, false))
     } catch (error) {
       notify('error', service.describeError(error))
@@ -1237,15 +1265,19 @@ function SettingsTab({ service, actor, notify }: { service: ReliabilityService; 
               <button type="button" className="button" onClick={exportBackup} disabled={!actor}>
                 Export backup
               </button>
-              <label className="button file-button">
+              <button type="button" className="button" onClick={() => fileInputRef.current?.click()} disabled={!actor}>
                 Choose backup file
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  onChange={(event) => void readBackupFile(event.target.files?.[0])}
-                  hidden
-                />
-              </label>
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                hidden
+                onChange={(event) => {
+                  void readBackupFile(event.target.files?.[0])
+                  event.target.value = ''
+                }}
+              />
             </div>
 
             {restorePlan ? (
@@ -1320,11 +1352,22 @@ function PolicyRow({
   onSave: (action: ApprovalAction, tier: ApprovalTier) => void
 }) {
   const [tier, setTier] = useState<ApprovalTier>(current)
+
+  // Keep the draft in sync when the policy changes elsewhere (save, restore, another actor).
+  useEffect(() => {
+    setTier(current)
+  }, [current])
+
   return (
     <tr>
       <td>{actionLabel(action)}</td>
       <td>
-        <select aria-label={`Tier for ${action}`} value={tier} onChange={(event) => setTier(event.target.value as ApprovalTier)}>
+        <select
+          aria-label={`Tier for ${action}`}
+          value={tier}
+          disabled={disabled}
+          onChange={(event) => setTier(event.target.value as ApprovalTier)}
+        >
           <option value="auto">auto</option>
           <option value="review">review</option>
           <option value="dual">dual</option>
