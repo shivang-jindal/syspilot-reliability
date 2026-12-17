@@ -123,3 +123,20 @@ never receives a shell.
   security review are separate release gates.
 
 See `07-documentation/SOFTWARE_PRODUCT_3.md` for the commercial and validation gates.
+
+## Firebase
+
+- **Desktop publish target:** GitHub releases `shivang-jindal/syspilot-reliability` (electron-builder `publish` config).
+- **Firebase project:** `nexhub-github` (all Nex sites share this project).
+- **Hosting site:** https://syspilot-nexhigh.web.app
+- **Web app:** `SysPilot Web` (`1:558198861790:web:f1fad95dae2894e6c1b74f`).
+- **Web config (public by design - the apiKey is not a secret):**
+  ```js
+  { apiKey: "AIzaSyARiystwHlevMcBQQRtmhn6ABlLz72Dzos", authDomain: "nexhub-github.firebaseapp.com",
+    projectId: "nexhub-github", storageBucket: "nexhub-github.firebasestorage.app",
+    messagingSenderId: "558198861790", appId: "1:558198861790:web:f1fad95dae2894e6c1b74f" }
+  ```
+
+- **Deploy:** `npm run build`, then `firebase deploy --only hosting:syspilot-nexhigh --project nexhub-github` (requires a hosting block with this site and `"public": "dist"`).
+- **Authorized domains:** Firebase console -> Authentication -> Settings -> Authorized domains -> add `syspilot-nexhigh.web.app`.
+- **Project quota:** new Firebase projects cannot be created (the org is at its 9-project limit), so sites live inside existing projects.
